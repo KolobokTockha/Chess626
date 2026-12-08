@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Шахматы — с ботом и по сети</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 30% 10%, #2b3038, #14161a 70%);
+    color: #e8e8e8;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: 16px;
+  }
+  .game { display: flex; gap: 26px; align-items: flex-start; flex-wrap: wrap; justify-content: center; }
+
+  #board {
+    --sq: min(66px, 11vw);
+    display: grid;
+    grid-template-columns: repeat(8, var(--sq));
+    grid-template-rows: repeat(8, var(--sq));
+    border: 8px solid #262a31;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 18px 45px rgba(0,0,0,.55), 0 0 0 1px #3a4049;
+    user-select: none;
+    touch-action: manipulation;
+  }
+  .sq {
+    position: relative;
+    display: flex; align-items: center; justify-content: center;
+    font-size: calc(var(--sq) * 0.74);
+    line-height: 1;
+    cursor: pointer;
+  }
+  .light { background: #e9e3c9; }
+  .dark  { background: #6f8f56; }
+
+  .piece { position: relative; z-index: 2; pointer-events: none; }
+  .piece.w {
+    color: #ffffff;
+    text-shadow:
+      1px 0 0 #2a2a2a, -1px 0 0 #2a2a2a, 0 1px 0 #2a2a2a, 0 -1px 0 #2a2a2a,
+      1px 1px 0 #2a2a2a, -1px -1px 0 #2a2a2a, 1px -1px 0 #2a2a2a, -1px 1px 0 #2a2a2a,
+      0 3px 4px rgba(0,0,0,.35);
+  }
+  .piece.b {
+    color: #1b1b1b;
+    text-shadow: 0 3px 4px rgba(0,0,0,.35);
+  }
+
+  .sq.last { box-shadow: inset 0 0 0 100px rgba(247, 201, 72, .30); }
+  .sq.sel  { box-shadow: inset 0 0 0 4px #f7c948; }
+  .sq.check::before {
+    content: ''; position: absolute; inset: 0; z-index: 1;
+    background: radial-gradient(circle, rgba(231,76,60,.95), rgba(231,76,60,0) 72%);
+  }
+  .sq.dot::after {
+    content: ''; position: absolute; z-index: 1;
+    width: 28%; height: 28%; border-radius: 50%;
+    background: rgba(20, 24, 20, .30);
+  }
+  .sq.cap::after {
+    content: ''; position: absolute; inset: 5%; z-index: 1;
+    border-radius: 50%; border: 5px solid rgba(20, 24, 20, .30);
+  }
+
+  .panel {
+    width: 270px; display: flex; flex-direction: column; gap: 12px;
+  }
+  h1 { margin: 0; font-size: 22px; letter-spacing: .5px; font-weight: 600; }
+  .status {
+    padding: 12px 14px; border-radius: 9px;
+    background: #232830; border: 1px solid #333a44;
+    font-size: 15px; line-height: 1.35; min-height: 46px;
+    display: flex; align-items: center;
+  }
+  .status.over { background: #3a2430; border-color: #7a3b52; color: #ffd7e3; font-weight: 600; }
+  .status.thinking { background: #23303a; border-color: #3b607a; color: #d7ecff; }
+  .status.online { background: #1f3a2a; border-color: #3b7a52; color: #d8ffd8; }
+
+  .net-badge {
+    display: none; align-items: center; gap: 8px;
+    padding: 8px 12px; border-radius: 8px;
+    background: #1f3a2a; border: 1px solid #3b7a52; color: #d8ffd8;
+    font-size: 13px;
+  }
+  .net-badge.show { display: flex; }
+  .net-dot {
+    width: 10px; height: 10px; border-radius: 50%; background: #4cd964;
+    box-shadow: 0 0 8px #4cd964; animation: pulse 1.6s infinite;
+  }
+  @keyframes pulse { 50% { opacity: .5; } }
+
+  #moves {
+    height: 240px; overflow-y: auto; padding: 8px 10px;
+    background: #1b1f25; border: 1px solid #2e343d; border-radius: 9px;
+    font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 13.5px;
+  }
+  .mrow { display: grid; grid-template-columns: 34px 1fr 1fr; gap: 4px; padding: 2px 0; }
+  .mnum { color: #6d7683; text-align: right; }
+  .mw, .mb { color: #d8dde5; }
+
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; }
+  button {
+    flex: 1; padding: 10px 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid #3a424d; background: #2b323b; color: #e8e8e8;
+    font-size: 14px; font-family: inherit; transition: background .15s, transform .05s;
+  }
+  button:hover { background: #39424e; }
+  button:active { transform: translateY(1px); }
+  button.bot-on { background: #2f4a35; border-color: #4d7a55; color: #d8ffd8; }
+  button.bot-on:hover { background: #3a5c42; }
+  button.primary { background: #2f4a35; border-color: #4d7a55; color: #d8ffd8; }
+  button.primary:hover { background: #3a5c42; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+
+  /* Общий оверлей */
+  .overlay {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(10,12,15,.78); z-index: 50; backdrop-filter: blur(3px);
+    padding: 20px; overflow-y: auto;
+  }
+  .overlay.show { display: flex; }
+  .overlay-box {
+    background: #232830; border: 1px solid #3a424d; border-radius: 14px;
+    padding: 22px 24px; box-shadow: 0 20px 50px rgba(0,0,0,.6);
+    max-width: 560px; width: 100%; max-height: 92vh; overflow-y: auto;
+  }
+
+  /* Превращение */
+  .promo-opts { display: flex; gap: 10px; justify-content: center; }
+  .promo-opts button {
+    width: 64px; height: 64px; font-size: 40px; line-height: 1;
+    display: flex; align-items: center; justify-content: center; padding: 0;
+    background: #e9e3c9; color: #111; border: 2px solid #3a424d;
+  }
+  .promo-opts button:hover { background: #fff9dd; }
+  .promo-title { margin-bottom: 14px; font-size: 15px; color: #b9c2cf; text-align: center; }
+
+  /* Сетевое окно */
+  .net-tabs {
+    display: flex; gap: 8px; margin-bottom: 18px;
+    border-bottom: 1px solid #3a424d; padding-bottom: 12px;
+  }
+  .net-tab {
+    flex: 1; padding: 10px 12px; border-radius: 8px; cursor: pointer;
+    background: #2b323b; border: 1px solid #3a424d; color: #b9c2cf;
+    font-size: 14px; font-family: inherit;
+  }
+  .net-tab.active { background: #2f4a35; border-color: #4d7a55; color: #d8ffd8; }
+  .net-panel { display: none; flex-direction: column; gap: 12px; }
+  .net-panel.active { display: flex; }
+  .net-panel p { margin: 0; color: #b9c2cf; font-size: 14px; line-height: 1.5; }
+  .net-panel b { color: #e8e8e8; }
+  .net-code {
+    width: 100%; min-height: 90px; max-height: 140px; resize: vertical;
+    padding: 10px 12px; background: #1b1f25; border: 1px solid #2e343d;
+    border-radius: 8px; color: #d8dde5;
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    font-size: 12px; line-height: 1.4; word-break: break-all;
+  }
+  .net-status {
+    padding: 10px 12px; border-radius: 8px;
+    background: #1b1f25; border: 1px solid #2e343d;
+    font-size: 13.5px; color: #b9c2cf; line-height: 1.4;
+  }
+  .net-status.err { background: #3a2430; border-color: #7a3b52; color: #ffd7e3; }
+  .net-status.ok  { background: #1f3a2a; border-color: #3b7a52; color: #d8ffd8; }
+  .net-row { display: flex; gap: 10px; }
+  .net-row button { flex: 0 0 auto; }
+  .net-close {
+    margin-top: 18px; padding: 10px 18px; width: 100%;
+    background: transparent; border: 1px solid #3a424d; color: #b9c2cf;
+  }
+  .net-close:hover { background: #2b323b; }
+
+  @media (max-width: 720px) {
+    .panel { width: min(92vw, 420px); }
+    #moves { height: 150px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="game">
+  <div id="board"></div>
+  <div class="panel">
+    <h1>♞ Шахматы</h1>
+    <div id="netBadge" class="net-badge">
+      <span class="net-dot"></span>
+      <span id="netBadgeText">В сети</span>
+    </div>
+    <div id="status" class="status">Ход белых</div>
+    <div id="moves"></div>
+    <div class="btns">
+      <button id="newBtn">Новая игра</button>
+      <button id="undoBtn">Отменить</button>
+    </div>
+    <div class="btns">
+      <button id="botBtn">Бот: выкл</button>
+      <button id="netBtn">Сетевая игра</button>
+    </div>
+  </div>
+</div>
+
+<!-- Превращение пешки -->
+<div id="promo" class="overlay">
+  <div class="overlay-box" style="max-width:380px;">
+    <div class="promo-title">Выберите фигуру</div>
+    <div class="promo-opts" id="promoOpts"></div>
+  </div>
+</div>
+
+<!-- Сетевая игра -->
+<div id="netModal" class="overlay">
+  <div class="overlay-box">
+    <div class="net-tabs">
+      <button class="net-tab active" data-tab="host">Я создаю игру</button>
+      <button class="net-tab" data-tab="guest">Я присоединяюсь</button>
+    </div>
+
+    <!-- Хост -->
+    <div class="net-panel active" data-panel="host">
+      <p>Вы играете <b>белыми</b>. После подключения начнётся новая партия.</p>
+
+      <button id="createOfferBtn" class="primary">1. Создать приглашение</button>
+
+      <div id="offerBox" style="display:none; flex-direction:column; gap:8px;">
+        <p>Отправьте этот код другу любым мессенджером:</p>
+        <textarea id="offerCode" class="net-code" readonly></textarea>
+        <div class="net-row">
+          <button id="copyOfferBtn">Копировать код</button>
+        </div>
+      </div>
+
+      <div id="answerBox" style="display:none; flex-direction:column; gap:8px;">
+        <p>Вставьте ответный код от друга:</p>
+        <textarea id="answerCode" class="net-code" placeholder="Вставьте сюда код-ответ…"></textarea>
+        <div class="net-row">
+          <button id="connectAnswerBtn" class="primary">3. Подключиться</button>
+        </div>
+      </div>
+
+      <div id="hostStatus" class="net-status" style="display:none;"></div>
+    </div>
+
+    <!-- Гость -->
+    <div class="net-panel" data-panel="guest">
+      <p>Вы играете <b>чёрными</b>. После подключения начнётся новая партия.</p>
+
+      <p>Вставьте код приглашения от друга:</p>
+      <textarea id="guestOfferCode" class="net-code" placeholder="Вставьте сюда код-приглашение…"></textarea>
+      <div class="net-row">
+        <button id="acceptOfferBtn" class="primary">2. Принять приглашение</button>
+      </div>
+
+      <div id="guestAnswerBox" style="display:none; flex-direction:column; gap:8px;">
+        <p>Отправьте этот ответный код другу:</p>
+        <textarea id="guestAnswerCode" class="net-code" readonly></textarea>
+        <div class="net-row">
+          <button id="copyAnswerBtn">Копировать код</button>
+        </div>
+      </div>
+
+      <div id="guestStatus" class="net-status" style="display:none;"></div>
+    </div>
+
+    <button id="closeNetBtn" class="net-close">Закрыть</button>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   КОНСТАНТЫ И ДВИЖОК (шахматы)
+   ============================================================ */
+const FILES = 'abcdefgh';
+const GLYPH = { K:'♚', Q:'♛', R:'♜', B:'♝', N:'♞', P:'♟' };
+const KNIGHT_D = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+const BISHOP_D = [[-1,-1],[-1,1],[1,-1],[1,1]];
+const ROOK_D   = [[-1,0],[1,0],[0,-1],[0,1]];
+const KING_D   = [...BISHOP_D, ...ROOK_D];
+const inb = (r,c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+const sq  = (r,c) => r * 8 + c;
+const rowOf = i => i >> 3;
+const colOf = i => i & 7;
+const sqName = i => FILES[colOf(i)] + (8 - rowOf(i));
+
+const START = [
+  'bR','bN','bB','bQ','bK','bB','bN','bR',
+  'bP','bP','bP','bP','bP','bP','bP','bP',
+  null,null,null,null,null,null,null,null,
+  null,null,null,null,null,null,null,null,
+  null,null,null,null,null,null,null,null,
+  null,null,null,null,null,null,null,null,
+  'wP','wP','wP','wP','wP','wP','wP','wP',
+  'wR','wN','wB','wQ','wK','wB','wN','wR'
+];
+
+function initialState() {
+  return {
+    board: START.slice(),
+    turn: 'w',
+    castling: { wK: true, wQ: true, bK: true, bQ: true },
+    ep: null, halfmove: 0, fullmove: 1
+  };
+}
+
+function isAttacked(b, i, by) {
+  const r = rowOf(i), c = colOf(i);
+  const pd = (by === 'w') ? 1 : -1;
+  for (const dc of [-1, 1]) {
+    const rr = r + pd, cc = c + dc;
+    if (inb(rr, cc) && b[sq(rr, cc)] === by + 'P') return true;
+  }
+  for (const [dr, dc] of KNIGHT_D) {
+    const rr = r + dr, cc = c + dc;
+    if (inb(rr, cc) && b[sq(rr, cc)] === by + 'N') return true;
+  }
+  for (const [dr, dc] of KING_D) {
+    const rr = r + dr, cc = c + dc;
+    if (inb(rr, cc) && b[sq(rr, cc)] === by + 'K') return true;
+  }
+  for (const [dr, dc] of ROOK_D) {
+    let rr = r + dr, cc = c + dc;
+    while (inb(rr, cc)) {
+      const p = b[sq(rr, cc)];
+      if (p) {
+        if (p[0] === by && (p[1] === 'R' || p[1] === 'Q')) return true;
+        break;
+      }
+      rr += dr; cc += dc;
+    }
+  }
+  for (const [dr, dc] of BISHOP_D) {
+    let rr = r + dr, cc = c + dc;
+    while (inb(rr, cc)) {
+      const p = b[sq(rr, cc)];
+      if (p) {
+        if (p[0] === by && (p[1] === 'B' || p[1] === 'Q')) return true;
+        break;
+      }
+      rr += dr; cc += dc;
+    }
+  }
+  return false;
+}
+
+function pushPawn(out, from, to, promo) {
+  if (promo) for (const q of ['Q','R','B','N']) out.push({ from, to, promotion: q });
+  else out.push({ from, to });
+}
+
+function genPseudo(s) {
+  const b = s.board, us = s.turn, them = (us === 'w' ? 'b' : 'w');
+  const out = [];
+  for (let i = 0; i < 64; i++) {
+    const p = b[i];
+    if (!p || p[0] !== us) continue;
+    const t = p[1], r = rowOf(i), c = colOf(i);
+    if (t === 'P') {
+      const dir = (us === 'w') ? -1 : 1;
+      const startR = (us === 'w') ? 6 : 1;
+      const promoR = (us === 'w') ? 0 : 7;
+      const r1 = r + dir;
+      if (inb(r1, c) && !b[sq(r1, c)]) {
+        pushPawn(out, i, sq(r1, c), r1 === promoR);
+        if (r === startR && !b[sq(r + 2 * dir, c)])
+          out.push({ from: i, to: sq(r + 2 * dir, c), double: true });
+      }
+      for (const dc of [-1, 1]) {
+        const cc = c + dc;
+        if (!inb(r1, cc)) continue;
+        const tgt = sq(r1, cc);
+        if (b[tgt] && b[tgt][0] === them) pushPawn(out, i, tgt, r1 === promoR);
+        else if (s.ep === tgt && !b[tgt]) out.push({ from: i, to: tgt, ep: true });
+      }
+    } else if (t === 'N' || t === 'K') {
+      const dirs = (t === 'N') ? KNIGHT_D : KING_D;
+      for (const [dr, dc] of dirs) {
+        const rr = r + dr, cc = c + dc;
+        if (!inb(rr, cc)) continue;
+        const tgt = sq(rr, cc);
+        if (b[tgt] && b[tgt][0] === us) continue;
+        out.push({ from: i, to: tgt });
+      }
+      if (t === 'K') {
+        const hr = (us === 'w') ? 7 : 0;
+        if (i === sq(hr, 4)) {
+          if (s.castling[us + 'K'] && !b[sq(hr,5)] && !b[sq(hr,6)] && b[sq(hr,7)] === us + 'R') {
+            if (!isAttacked(b, sq(hr,4), them) && !isAttacked(b, sq(hr,5), them) && !isAttacked(b, sq(hr,6), them))
+              out.push({ from: i, to: sq(hr,6), castle: 'K' });
+          }
+          if (s.castling[us + 'Q'] && !b[sq(hr,3)] && !b[sq(hr,2)] && !b[sq(hr,1)] && b[sq(hr,0)] === us + 'R') {
+            if (!isAttacked(b, sq(hr,4), them) && !isAttacked(b, sq(hr,3), them) && !isAttacked(b, sq(hr,2), them))
+              out.push({ from: i, to: sq(hr,2), castle: 'Q' });
+          }
+        }
+      }
+    } else {
+      const dirs = (t === 'B') ? BISHOP_D : (t === 'R') ? ROOK_D : KING_D;
+      for (const [dr, dc] of dirs) {
+        let rr = r + dr, cc = c + dc;
+        while (inb(rr, cc)) {
+          const tgt = sq(rr, cc);
+          if (b[tgt]) {
+            if (b[tgt][0] !== us) out.push({ from: i, to: tgt });
+            break;
+          }
+          out.push({ from: i, to: tgt });
+          rr += dr; cc += dc;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function makeMove(s, m) {
+  const n = {
+    board: s.board.slice(), turn: s.turn === 'w' ? 'b' : 'w',
+    castling: { ...s.castling }, ep: null,
+    halfmove: s.halfmove, fullmove: s.fullmove
+  };
+  const b = n.board;
+  const piece = b[m.from];
+  const color = piece[0], type = piece[1];
+  b[m.from] = null;
+  let captured = !!b[m.to];
+  if (m.ep) {
+    const capSq = m.to + (color === 'w' ? 8 : -8);
+    b[capSq] = null; captured = true;
+  }
+  if (m.castle) {
+    const hr = rowOf(m.from);
+    if (m.castle === 'K') { b[sq(hr,5)] = b[sq(hr,7)]; b[sq(hr,7)] = null; }
+    else { b[sq(hr,3)] = b[sq(hr,0)]; b[sq(hr,0)] = null; }
+  }
+  b[m.to] = m.promotion ? color + m.promotion : piece;
+  if (type === 'K') { n.castling[color + 'K'] = false; n.castling[color + 'Q'] = false; }
+  if (type === 'R') {
+    if (m.from === sq(7,0)) n.castling.wQ = false;
+    if (m.from === sq(7,7)) n.castling.wK = false;
+    if (m.from === sq(0,0)) n.castling.bQ = false;
+    if (m.from === sq(0,7)) n.castling.bK = false;
+  }
+  if (m.to === sq(7,0)) n.castling.wQ = false;
+  if (m.to === sq(7,7)) n.castling.wK = false;
+  if (m.to === sq(0,0)) n.castling.bQ = false;
+  if (m.to === sq(0,7)) n.castling.bK = false;
+  if (type === 'P' && Math.abs(rowOf(m.to) - rowOf(m.from)) === 2) n.ep = (m.from + m.to) / 2;
+  n.halfmove = (type === 'P' || captured) ? 0 : s.halfmove + 1;
+  if (color === 'b') n.fullmove = s.fullmove + 1;
+  return n;
+}
+
+function legalMoves(s) {
+  const res = [];
+  const them = (s.turn === 'w' ? 'b' : 'w');
+  for (const m of genPseudo(s)) {
+    const ns = makeMove(s, m);
+    const kSq = ns.board.indexOf(s.turn + 'K');
+    if (kSq < 0) continue;
+    if (!isAttacked(ns.board, kSq, them)) res.push(m);
+  }
+  return res;
+}
+
+function epRelevant(s) {
+  if (s.ep === null) return false;
+  const r = rowOf(s.ep), c = colOf(s.ep);
+  const pr = (s.turn === 'w') ? r + 1 : r - 1;
+  for (const dc of [-1, 1]) {
+    const cc = c + dc;
+    if (inb(pr, cc) && s.board[sq(pr, cc)] === s.turn + 'P') return true;
+  }
+  return false;
+}
+
+function posKey(s) {
+  const epPart = epRelevant(s) ? s.ep : '-';
+  return s.board.map(p => p || '--').join('')
+    + '|' + s.turn
+    + '|' + (s.castling.wK ? 'K' : '') + (s.castling.wQ ? 'Q' : '')
+    + (s.castling.bK ? 'k' : '') + (s.castling.bQ ? 'q' : '')
+    + '|' + epPart;
+}
+
+function toSAN(s, m, allMoves) {
+  const p = s.board[m.from];
+  const t = p[1];
+  const isCap = !!s.board[m.to] || !!m.ep;
+  let san;
+  if (m.castle) san = (m.castle === 'K') ? 'O-O' : 'O-O-O';
+  else if (t === 'P') {
+    san = (isCap ? FILES[colOf(m.from)] + 'x' : '') + sqName(m.to);
+    if (m.promotion) san += '=' + m.promotion;
+  } else {
+    let dis = '';
+    const others = allMoves.filter(o =>
+      o.to === m.to && o.from !== m.from &&
+      s.board[o.from] && s.board[o.from][1] === t
+    );
+    if (others.length) {
+      const sameFile = others.some(o => colOf(o.from) === colOf(m.from));
+      const sameRank = others.some(o => rowOf(o.from) === rowOf(m.from));
+      if (!sameFile) dis = FILES[colOf(m.from)];
+      else if (!sameRank) dis = String(8 - rowOf(m.from));
+      else dis = FILES[colOf(m.from)] + (8 - rowOf(m.from));
+    }
+    san = t + dis + (isCap ? 'x' : '') + sqName(m.to);
+  }
+  const ns = makeMove(s, m);
+  const kSq = ns.board.indexOf(ns.turn + 'K');
+  if (kSq >= 0 && isAttacked(ns.board, kSq, s.turn)) {
+    san += (legalMoves(ns).length === 0) ? '#' : '+';
+  }
+  return san;
+}
+
+/* ============================================================
+   БОТ (negamax + alpha-beta)
+   ============================================================ */
+const PIECE_VALUE = { P: 100, N: 320, B: 330, R: 500, Q: 900, K: 0 };
+const MATE_SCORE = 100000;
+const PST_P = [0,0,0,0,0,0,0,0, 50,50,50,50,50,50,50,50, 10,10,20,30,30,20,10,10, 5,5,10,25,25,10,5,5, 0,0,0,20,20,0,0,0, 5,-5,-10,0,0,-10,-5,5, 5,10,10,-20,-20,10,10,5, 0,0,0,0,0,0,0,0];
+const PST_N = [-50,-40,-30,-30,-30,-30,-40,-50, -40,-20,0,0,0,0,-20,-40, -30,0,10,15,15,10,0,-30, -30,5,15,20,20,15,5,-30, -30,0,15,20,20,15,0,-30, -30,5,10,15,15,10,5,-30, -40,-20,0,5,5,0,-20,-40, -50,-40,-30,-30,-30,-30,-40,-50];
+const PST_B = [-20,-10,-10,-10,-10,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,5,10,10,5,0,-10, -10,5,5,10,10,5,5,-10, -10,0,10,10,10,10,0,-10, -10,10,10,10,10,10,10,-10, -10,5,0,0,0,0,5,-10, -20,-10,-10,-10,-10,-10,-10,-20];
+const PST_R = [0,0,0,0,0,0,0,0, 5,10,10,10,10,10,10,5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, 0,0,0,5,5,0,0,0];
+const PST_Q = [-20,-10,-10,-5,-5,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,5,5,5,5,0,-10, -5,0,5,5,5,5,0,-5, 0,0,5,5,5,5,0,-5, -10,5,5,5,5,5,0,-10, -10,0,5,0,0,0,0,-10, -20,-10,-10,-5,-5,-10,-10,-20];
+const PST_K = [-30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -20,-30,-30,-40,-40,-30,-30,-20, -10,-20,-20,-20,-20,-20,-20,-10, 20,20,0,0,0,0,20,20, 20,30,10,0,0,10,30,20];
+const PST_KE = [-50,-40,-30,-20,-20,-30,-40,-50, -30,-20,-10,0,0,-10,-20,-30, -30,-10,20,30,30,20,-10,-30, -30,-10,30,40,40,30,-10,-30, -30,-10,30,40,40,30,-10,-30, -30,-10,20,30,30,20,-10,-30, -30,-30,0,0,0,0,-30,-30, -50,-30,-30,-30,-30,-30,-30,-50];
+const PST = { P: PST_P, N: PST_N, B: PST_B, R: PST_R, Q: PST_Q, K: PST_K };
+const mirrorSq = i => (7 - (i >> 3)) * 8 + (i & 7);
+
+function evaluate(s) {
+  let score = 0, nonPawn = 0;
+  for (let i = 0; i < 64; i++) {
+    const p = s.board[i]; if (!p) continue;
+    if (p[1] !== 'P' && p[1] !== 'K') nonPawn += PIECE_VALUE[p[1]];
+  }
+  const endgame = nonPawn < 1500;
+  for (let i = 0; i < 64; i++) {
+    const p = s.board[i]; if (!p) continue;
+    const white = p[0] === 'w', t = p[1];
+    const idx = white ? i : mirrorSq(i);
+    const pst = (t === 'K') ? (endgame ? PST_KE[idx] : PST_K[idx]) : PST[t][idx];
+    score += (white ? 1 : -1) * (PIECE_VALUE[t] + pst);
+  }
+  const wK = s.board.indexOf('wK'), bK = s.board.indexOf('bK');
+  if (wK >= 0) {
+    let atk = 0;
+    for (let i = 0; i < 64; i++) {
+      const p = s.board[i];
+      if (!p || p[0] !== 'b' || p[1] === 'K' || p[1] === 'P') continue;
+      const d = Math.max(Math.abs((i>>3)-(wK>>3)), Math.abs((i&7)-(wK&7)));
+      if (d <= 2) atk += 1;
+    }
+    score -= atk * 18;
+  }
+  if (bK >= 0) {
+    let atk = 0;
+    for (let i = 0; i < 64; i++) {
+      const p = s.board[i];
+      if (!p || p[0] !== 'w' || p[1] === 'K' || p[1] === 'P') continue;
+      const d = Math.max(Math.abs((i>>3)-(bK>>3)), Math.abs((i&7)-(bK&7)));
+      if (d <= 2) atk += 1;
+    }
+    score += atk * 18;
+  }
+  return score;
+}
+
+function moveOrderScore(s, m) {
+  const victim = s.board[m.to], attacker = s.board[m.from];
+  let sc = 0;
+  if (victim) sc = 10 * PIECE_VALUE[victim[1]] - PIECE_VALUE[attacker[1]];
+  if (m.promotion) sc += PIECE_VALUE[m.promotion] * 10;
+  if (m.castle) sc += 60;
+  if (m.ep) sc += 200;
+  return sc;
+}
+
+let botNodes = 0, botSearchStart = 0, botTimeLimit = 1500;
+
+function negamax(s, depth, alpha, beta, ply) {
+  if ((++botNodes & 255) === 0) {
+    if (Date.now() - botSearchStart > botTimeLimit) throw new Error('TIMEOUT');
+  }
+  if (depth === 0) return (s.turn === 'w' ? 1 : -1) * evaluate(s);
+  const moves = legalMoves(s);
+  if (moves.length === 0) {
+    const kSq = s.board.indexOf(s.turn + 'K');
+    const them = s.turn === 'w' ? 'b' : 'w';
+    const inCheck = kSq >= 0 && isAttacked(s.board, kSq, them);
+    if (inCheck) return -MATE_SCORE + ply;
+    return 0;
+  }
+  moves.sort((a, b) => moveOrderScore(s, b) - moveOrderScore(s, a));
+  let best = -Infinity;
+  for (const m of moves) {
+    const v = -negamax(makeMove(s, m), depth - 1, -beta, -alpha, ply + 1);
+    if (v > best) best = v;
+    if (v > alpha) alpha = v;
+    if (alpha >= beta) break;
+  }
+  return best;
+}
+
+function shuffleArr(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = (Math.random() * (i + 1)) | 0;
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+}
+
+function findBestMove(s) {
+  const moves = legalMoves(s);
+  if (moves.length === 0) return null;
+  if (moves.length === 1) return moves[0];
+  botNodes = 0; botSearchStart = Date.now(); botTimeLimit = 1500;
+  shuffleArr(moves);
+  let bestMove = moves[0];
+  for (let depth = 1; depth <= 6; depth++) {
+    let localBest = null, localBestScore = -Infinity;
+    let alpha = -Infinity, aborted = false;
+    moves.sort((a, b) => {
+      if (a === bestMove) return -1;
+      if (b === bestMove) return 1;
+      return moveOrderScore(s, b) - moveOrderScore(s, a);
+    });
+    for (const m of moves) {
+      let v;
+      try { v = -negamax(makeMove(s, m), depth - 1, -Infinity, -alpha, 1); }
+      catch (e) { if (e.message === 'TIMEOUT') { aborted = true; break; } throw e; }
+      if (v > localBestScore) { localBestScore = v; localBest = m; }
+      if (v > alpha) alpha = v;
+    }
+    if (aborted) { if (depth === 1 && localBest) bestMove = localBest; break; }
+    bestMove = localBest;
+    if (localBestScore > MATE_SCORE - 1000 || localBestScore < -MATE_SCORE + 1000) break;
+  }
+  return bestMove;
+}
+
+/* ============================================================
+   СОСТОЯНИЕ UI
+   ============================================================ */
+const boardEl  = document.getElementById('board');
+const statusEl = document.getElementById('status');
+const movesEl  = document.getElementById('moves');
+const promoEl  = document.getElementById('promo');
+const promoOpts= document.getElementById('promoOpts');
+const botBtn   = document.getElementById('botBtn');
+const netBtn   = document.getElementById('netBtn');
+const netBadge = document.getElementById('netBadge');
+const netBadgeText = document.getElementById('netBadgeText');
+const netModal = document.getElementById('netModal');
+
+let state, histKeys, sanList, undoStack;
+let selected = null, legal = [], lastMove = null;
+let gameOver = false, pendingPromo = null;
+let botEnabled = false;
+
+/* ---------- сеть ---------- */
+let pc = null, dc = null;
+let netRole = null;         // 'host' | 'guest' | null
+let peerConnected = false;
+let netSetupActive = false; // идёт обмен кодами
+
+const ICE_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ]
+};
+
+/* ============================================================
+   КОМПРЕССИЯ КОДОВ (gzip → base64url)
+   ============================================================ */
+async function compressStr(str) {
+  if (typeof CompressionStream === 'undefined') {
+    return 'P:' + btoa(unescape(encodeURIComponent(str)))
+      .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  }
+  try {
+    const cs = new CompressionStream('deflate');
+    const stream = new Blob([str]).stream().pipeThrough(cs);
+    const buf = await new Response(stream).arrayBuffer();
+    const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)))
+      .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    return 'D:' + b64;
+  } catch (e) {
+    return 'P:' + btoa(unescape(encodeURIComponent(str)))
+      .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  }
+}
+
+async function decompressStr(code) {
+  code = (code || '').trim().replace(/\s+/g, '');
+  if (!code) throw new Error('Пустой код');
+  const prefix = code.slice(0, 2);
+  const body = code.slice(2);
+  if (prefix !== 'D:' && prefix !== 'P:') throw new Error('Неверный формат кода');
+  const b64 = body.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const bin = atob(b64 + pad);
+  const bytes = new Uint8Array([...bin].map(c => c.charCodeAt(0)));
+  if (prefix === 'D:') {
+    if (typeof DecompressionStream === 'undefined') throw new Error('Браузер не поддерживает распаковку');
+    const ds = new DecompressionStream('deflate');
+    const stream = new Blob([bytes]).stream().pipeThrough(ds);
+    return await new Response(stream).text();
+  }
+  return decodeURIComponent(escape(bin));
+}
+
+/* ============================================================
+   WEBRTC
+   ============================================================ */
+function waitIce(p, timeoutMs = 3000) {
+  return new Promise(resolve => {
+    if (p.iceGatheringState === 'complete') return resolve();
+    const t = setTimeout(resolve, timeoutMs);
+    const handler = () => {
+      if (p.iceGatheringState === 'complete') {
+        clearTimeout(t);
+        p.removeEventListener('icegatheringstatechange', handler);
+        resolve();
+      }
+    };
+    p.addEventListener('icegatheringstatechange', handler);
+  });
+}
+
+function closeNet() {
+  try { if (dc) dc.close(); } catch (e) {}
+  try { if (pc) pc.close(); } catch (e) {}
+  pc = null; dc = null;
+  peerConnected = false;
+  netRole = null;
+  netSetupActive = false;
+  netBadge.classList.remove('show');
+  statusEl.classList.remove('online');
+}
+
+function setupDC() {
+  dc.onopen = () => {
+    peerConnected = true;
+    netSetupActive = false;
+    netModal.classList.remove('show');
+    netBadge.classList.add('show');
+    netBadgeText.textContent = (netRole === 'host')
+      ? 'Вы — белые · в сети'
+      : 'Вы — чёрные · в сети';
+    updateStatus();
+  };
+  dc.onclose = () => {
+    peerConnected = false;
+    netBadge.classList.remove('show');
+    if (netRole) {
+      statusEl.textContent = 'Связь с соперником потеряна';
+      statusEl.classList.add('over');
+      gameOver = true;
+    }
+  };
+  dc.onmessage = (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch (err) { return; }
+    handleNetMsg(msg);
+  };
+}
+
+function handleNetMsg(msg) {
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'move') {
+    const m = msg.move || {};
+    const match = legal.find(lm =>
+      lm.from === m.from && lm.to === m.to &&
+      (lm.promotion || null) === (m.promotion || null)
+    );
+    if (match) doMove(match, /*broadcast=*/false);
+    else console.warn('Illegal move from peer:', m);
+  }
+  else if (msg.type === 'newgame') {
+    newGame(false);
+  }
+  else if (msg.type === 'resign') {
+    statusEl.textContent = (netRole === 'host') ? 'Соперник сдался — вы победили!' : 'Соперник сдался — вы победили!';
+    statusEl.classList.add('over');
+    gameOver = true;
+  }
+}
+
+function sendNetMsg(msg) {
+  if (dc && dc.readyState === 'open') {
+    try { dc.send(JSON.stringify(msg)); } catch (e) { console.error(e); }
+  }
+}
+
+async function startHost() {
+  closeNet();
+  netSetupActive = true;
+  netRole = 'host';
+  newGame(false);
+
+  pc = new RTCPeerConnection(ICE_CONFIG);
+  dc = pc.createDataChannel('chess', { ordered: true });
+  setupDC();
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await waitIce(pc);
+
+  const code = await compressStr(JSON.stringify({
+    t: 'offer',
+    s: pc.localDescription.sdp
+  }));
+  return code;
+}
+
+async function acceptOffer(offerCode) {
+  closeNet();
+  netSetupActive = true;
+  netRole = 'guest';
+  newGame(false);
+
+  let obj;
+  try { obj = JSON.parse(await decompressStr(offerCode)); }
+  catch (e) { throw new Error('Не удалось прочитать код приглашения'); }
+  if (obj.t !== 'offer' || !obj.s) throw new Error('Это не код приглашения');
+
+  pc = new RTCPeerConnection(ICE_CONFIG);
+  pc.ondatachannel = (e) => { dc = e.channel; setupDC(); };
+
+  await pc.setRemoteDescription({ type: 'offer', sdp: obj.s });
+  const answer = await pc.createAnswer();
+  await pc.setLocalDescription(answer);
+  await waitIce(pc);
+
+  const code = await compressStr(JSON.stringify({
+    t: 'answer',
+    s: pc.localDescription.sdp
+  }));
+  return code;
+}
+
+async function acceptAnswer(answerCode) {
+  if (!pc) throw new Error('Сначала создайте приглашение');
+  let obj;
+  try { obj = JSON.parse(await decompressStr(answerCode)); }
+  catch (e) { throw new Error('Не удалось прочитать ответный код'); }
+  if (obj.t !== 'answer' || !obj.s) throw new Error('Это не ответный код');
+  await pc.setRemoteDescription({ type: 'answer', sdp: obj.s });
+}
+
+/* ============================================================
+   ОТРИСОВКА
+   ============================================================ */
+function isMyTurn() {
+  if (!netRole) return true;
+  const c = netRole === 'host' ? 'w' : 'b';
+  return state.turn === c;
+}
+
+function render() {
+  boardEl.innerHTML = '';
+  const us = state.turn, them = (us === 'w' ? 'b' : 'w');
+  const kSq = state.board.indexOf(us + 'K');
+  const inCheck = kSq >= 0 && isAttacked(state.board, kSq, them);
+
+  const targets = (selected !== null) ? legal.filter(m => m.from === selected) : [];
+
+  for (let i = 0; i < 64; i++) {
+    const r = rowOf(i), c = colOf(i);
+    const d = document.createElement('div');
+    d.className = 'sq ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+
+    if (lastMove && (i === lastMove.from || i === lastMove.to)) d.classList.add('last');
+    if (i === selected) d.classList.add('sel');
+    if (inCheck && i === kSq) d.classList.add('check');
+
+    const p = state.board[i];
+    if (p) {
+      const sp = document.createElement('span');
+      sp.className = 'piece ' + p[0];
+      sp.textContent = GLYPH[p[1]];
+      d.appendChild(sp);
+    }
+    if (targets.some(m => m.to === i)) {
+      d.classList.add((p || targets.some(m => m.to === i && m.ep)) ? 'cap' : 'dot');
+    }
+    d.addEventListener('click', () => onSquareClick(i));
+    boardEl.appendChild(d);
+  }
+}
+
+function onSquareClick(i) {
+  if (gameOver || pendingPromo) return;
+  if (botEnabled && state.turn === 'b') return;
+  if (netRole && !isMyTurn()) return;
+  if (netSetupActive) return;
+
+  if (selected !== null) {
+    const targets = legal.filter(m => m.from === selected && m.to === i);
+    if (targets.length) {
+      if (targets[0].promotion) openPromotion(targets);
+      else doMove(targets[0], true);
+      return;
+    }
+  }
+
+  const p = state.board[i];
+  selected = (p && p[0] === state.turn) ? i : null;
+  render();
+}
+
+function doMove(m, broadcast = true) {
+  const san = toSAN(state, m, legal);
+  undoStack.push({
+    state, histKeys: histKeys.slice(), sanList: sanList.slice(), lastMove
+  });
+
+  state = makeMove(state, m);
+  histKeys.push(posKey(state));
+  sanList.push(san);
+  lastMove = { from: m.from, to: m.to };
+  selected = null;
+
+  render(); renderMoves(); updateStatus();
+
+  if (broadcast && peerConnected) {
+    sendNetMsg({
+      type: 'move',
+      move: { from: m.from, to: m.to, promotion: m.promotion || null }
+    });
+  }
+
+  maybeBotMove();
+}
+
+function openPromotion(moves) {
+  pendingPromo = moves;
+  promoOpts.innerHTML = '';
+  const color = state.turn;
+  for (const q of ['Q','R','B','N']) {
+    const btn = document.createElement('button');
+    btn.className = 'piece ' + color;
+    btn.textContent = GLYPH[q];
+    btn.addEventListener('click', () => {
+      promoEl.classList.remove('show');
+      const mv = pendingPromo.find(m => m.promotion === q);
+      pendingPromo = null;
+      doMove(mv, true);
+    });
+    promoOpts.appendChild(btn);
+  }
+  promoEl.classList.add('show');
+}
+
+function insufficientMaterial() {
+  const counts = {};
+  for (const p of state.board) if (p) counts[p[1]] = (counts[p[1]] || 0) + 1;
+  if (counts.P || counts.Q || counts.R) return false;
+  return ((counts.B || 0) + (counts.N || 0)) <= 1;
+}
+
+function updateStatus() {
+  legal = legalMoves(state);
+  const us = state.turn, them = (us === 'w' ? 'b' : 'w');
+  const kSq = state.board.indexOf(us + 'K');
+  const inCheck = kSq >= 0 && isAttacked(state.board, kSq, them);
+  const key = posKey(state);
+  const reps = histKeys.filter(k => k === key).length;
+
+  let msg = '', over = false;
+  if (legal.length === 0) {
+    over = true;
+    msg = inCheck ? (us === 'w' ? 'Мат! Победили чёрные' : 'Мат! Победили белые') : 'Пат — ничья';
+  } else if (state.halfmove >= 100) {
+    over = true; msg = 'Ничья: правило 50 ходов';
+  } else if (reps >= 3) {
+    over = true; msg = 'Ничья: троекратное повторение';
+  } else if (insufficientMaterial()) {
+    over = true; msg = 'Ничья: недостаточно материала';
+  } else {
+    if (netRole) {
+      const mine = (netRole === 'host') ? 'w' : 'b';
+      const turnName = us === 'w' ? 'Белые' : 'Чёрные';
+      msg = turnName + ' — ' + (us === mine ? 'ваш ход' : 'ход соперника');
+      if (inCheck) msg += ' · шах!';
+      statusEl.classList.add('online');
+    } else {
+      msg = (us === 'w' ? 'Ход белых' : 'Ход чёрных') + (inCheck ? ' — шах!' : '');
+      statusEl.classList.remove('online');
+    }
+  }
+
+  gameOver = over;
+  statusEl.textContent = msg;
+  statusEl.classList.toggle('over', over);
+  statusEl.classList.remove('thinking');
+}
+
+function renderMoves() {
+  movesEl.innerHTML = '';
+  for (let i = 0; i < sanList.length; i += 2) {
+    const row = document.createElement('div');
+    row.className = 'mrow';
+    row.innerHTML =
+      '<span class="mnum">' + (i / 2 + 1) + '.</span>' +
+      '<span class="mw">' + (sanList[i] || '') + '</span>' +
+      '<span class="mb">' + (sanList[i + 1] || '') + '</span>';
+    movesEl.appendChild(row);
+  }
+  movesEl.scrollTop = movesEl.scrollHeight;
+}
+
+function maybeBotMove() {
+  if (!botEnabled || netRole) return;
+  if (gameOver) return;
+  if (state.turn !== 'b') return;
+  if (pendingPromo) return;
+
+  const currentState = state;
+  statusEl.textContent = 'Бот думает…';
+  statusEl.classList.add('thinking');
+  boardEl.style.pointerEvents = 'none';
+
+  setTimeout(() => {
+    if (state !== currentState || !botEnabled || gameOver) {
+      boardEl.style.pointerEvents = '';
+      statusEl.classList.remove('thinking');
+      updateStatus();
+      return;
+    }
+    let move = null;
+    try { move = findBestMove(state); } catch (e) { console.error(e); }
+    boardEl.style.pointerEvents = '';
+    if (move && state === currentState && botEnabled) doMove(move, false);
+    else updateStatus();
+  }, 30);
+}
+
+function newGame(broadcast = true) {
+  state = initialState();
+  histKeys = [posKey(state)];
+  sanList = [];
+  undoStack = [];
+  selected = null;
+  lastMove = null;
+  gameOver = false;
+  pendingPromo = null;
+  promoEl.classList.remove('show');
+
+  legal = legalMoves(state);
+  render(); renderMoves(); updateStatus();
+
+  if (broadcast && peerConnected) sendNetMsg({ type: 'newgame' });
+  maybeBotMove();
+}
+
+function undoMove() {
+  if (netRole) return;           // в онлайне отмена недоступна
+  if (!undoStack.length || pendingPromo) return;
+  const steps = (botEnabled && sanList.length >= 2) ? 2 : 1;
+  for (let k = 0; k < steps && undoStack.length; k++) {
+    const prev = undoStack.pop();
+    state = prev.state;
+    histKeys = prev.histKeys;
+    sanList = prev.sanList;
+    lastMove = prev.lastMove;
+  }
+  selected = null; gameOver = false;
+  render(); renderMoves(); updateStatus();
+}
+
+/* ============================================================
+   UI СЕТЕВОГО ОКНА
+   ============================================================ */
+function setNetStatus(which, text, kind) {
+  const el = document.getElementById(which);
+  el.textContent = text;
+  el.className = 'net-status' + (kind ? ' ' + kind : '');
+  el.style.display = 'block';
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e2) { return false; }
+  }
+}
+
+// Переключение вкладок
+document.querySelectorAll('.net-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.net-tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    document.querySelectorAll('.net-panel').forEach(p => p.classList.remove('active'));
+    document.querySelector('[data-panel="' + tab.dataset.tab + '"]').classList.add('active');
+  });
+});
+
+// Открытие модалки
+netBtn.addEventListener('click', () => {
+  if (netRole) {
+    if (!confirm('Выйти из сетевой игры?')) return;
+    closeNet(); newGame(false);
+  }
+  netModal.classList.add('show');
+});
+
+// Закрытие
+document.getElementById('closeNetBtn').addEventListener('click', () => {
+  if (netSetupActive && !peerConnected) {
+    if (!confirm('Отменить настройку сетевой игры?')) return;
+    closeNet(); newGame(false);
+  }
+  netModal.classList.remove('show');
+});
+
+// Хост: создать приглашение
+document.getElementById('createOfferBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('createOfferBtn');
+  btn.disabled = true;
+  setNetStatus('hostStatus', 'Создаём приглашение…', '');
+  try {
+    const code = await startHost();
+    document.getElementById('offerCode').value = code;
+    document.getElementById('offerBox').style.display = 'flex';
+    document.getElementById('answerBox').style.display = 'flex';
+    setNetStatus('hostStatus', 'Приглашение создано. Скопируйте код и отправьте другу.', 'ok');
+  } catch (e) {
+    console.error(e);
+    setNetStatus('hostStatus', 'Ошибка: ' + (e.message || e), 'err');
+    btn.disabled = false;
+  }
+});
+
+// Хост: подключиться по ответу
+document.getElementById('connectAnswerBtn').addEventListener('click', async () => {
+  const ta = document.getElementById('answerCode');
+  const code = (ta.value || '').trim();
+  if (!code) { setNetStatus('hostStatus', 'Вставьте ответный код', 'err'); return; }
+  const btn = document.getElementById('connectAnswerBtn');
+  btn.disabled = true;
+  setNetStatus('hostStatus', 'Устанавливаем соединение…', '');
+  try {
+    await acceptAnswer(code);
+    setNetStatus('hostStatus', 'Ожидание подключения (до 15 сек)…', '');
+    setTimeout(() => {
+      if (!peerConnected) {
+        setNetStatus('hostStatus', 'Не удалось подключиться. Проверьте код или сеть.', 'err');
+        btn.disabled = false;
+      }
+    }, 15000);
+  } catch (e) {
+    console.error(e);
+    setNetStatus('hostStatus', 'Ошибка: ' + (e.message || e), 'err');
+    btn.disabled = false;
+  }
+});
+
+// Гость: принять приглашение
+document.getElementById('acceptOfferBtn').addEventListener('click', async () => {
+  const code = (document.getElementById('guestOfferCode').value || '').trim();
+  if (!code) { setNetStatus('guestStatus', 'Вставьте код приглашения', 'err'); return; }
+  const btn = document.getElementById('acceptOfferBtn');
+  btn.disabled = true;
+  setNetStatus('guestStatus', 'Принимаем приглашение…', '');
+  try {
+    const answerCode = await acceptOffer(code);
+    document.getElementById('guestAnswerCode').value = answerCode;
+    document.getElementById('guestAnswerBox').style.display = 'flex';
+    setNetStatus('guestStatus', 'Ответный код создан. Скопируйте и отправьте хосту.', 'ok');
+    setTimeout(() => {
+      if (!peerConnected) {
+        setNetStatus('guestStatus', 'Ожидание хоста… Если долго — проверьте код и сеть.', '');
+      }
+    }, 8000);
+  } catch (e) {
+    console.error(e);
+    setNetStatus('guestStatus', 'Ошибка: ' + (e.message || e), 'err');
+    btn.disabled = false;
+  }
+});
+
+// Копирование
+document.getElementById('copyOfferBtn').addEventListener('click', async () => {
+  const ok = await copyText(document.getElementById('offerCode').value);
+  setNetStatus('hostStatus', ok ? 'Скопировано!' : 'Не удалось скопировать — выделите вручную', ok ? 'ok' : 'err');
+});
+document.getElementById('copyAnswerBtn').addEventListener('click', async () => {
+  const ok = await copyText(document.getElementById('guestAnswerCode').value);
+  setNetStatus('guestStatus', ok ? 'Скопировано!' : 'Не удалось скопировать — выделите вручную', ok ? 'ok' : 'err');
+});
+
+/* ============================================================
+   КНОПКИ
+   ============================================================ */
+document.getElementById('newBtn').addEventListener('click', () => newGame(true));
+document.getElementById('undoBtn').addEventListener('click', undoMove);
+
+botBtn.addEventListener('click', () => {
+  if (netRole) { alert('В сетевой игре бот недоступен'); return; }
+  botEnabled = !botEnabled;
+  botBtn.textContent = 'Бот: ' + (botEnabled ? 'вкл' : 'выкл');
+  botBtn.classList.toggle('bot-on', botEnabled);
+  maybeBotMove();
+});
+
+/* Старт */
+newGame(false);
+</script>
+</body>
+</html>
